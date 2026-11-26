@@ -293,3 +293,18 @@ def test_external_attribute_losses_are_reported(oda_command, tmp_path):
     losses = {d.attribute for d in result.diagnostics}
     assert {"true_color", "transparency", "xdata", "linetype"} <= losses
     assert result.written_entities == 1
+
+
+@pytest.mark.parametrize("name", ["Notes", "Zone"])
+def test_a_text_style_named_either_side_of_standard_reads_back(oda_command, tmp_path, name):
+    """ODA reads the first entry of the STYLE control as ``Standard``. A style whose
+    name sorts before it (``Notes``) is read correctly only while ``Standard`` leads
+    the control; listed by name, every text naming it reads back as ``Standard``."""
+    ezdxf = pytest.importorskip("ezdxf")
+    source = tmp_path / "styles.dwg"
+    drawing = ezdwg.new()
+    drawing.text_styles[name] = {"font": "txt.shx"}
+    drawing.modelspace().add_text("abc", (0, 0), height=2, style=name)
+    drawing.save(str(source))
+    doc = ezdxf.readfile(convert(oda_command, source, tmp_path / "dxf", "DXF"))
+    assert [text.dxf.style for text in doc.modelspace().query("TEXT")] == [name]

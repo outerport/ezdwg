@@ -180,7 +180,12 @@ impl DatabaseHandles {
             let entries: Vec<u64> = match i {
                 0 => self.blocks.values().map(|v| v.0).collect(),
                 1 => self.layers.values().copied().collect(),
-                2 => self.styles.values().copied().collect(),
+                // `Standard` leads the STYLE control: ODA takes its first entry for
+                // `Standard`, so a style named to sort before it would be read as
+                // `Standard` by every TEXT, ATTDEF, ATTRIB and MTEXT naming it.
+                2 => std::iter::once(self.style)
+                    .chain(self.styles.values().copied().filter(|&h| h != self.style))
+                    .collect(),
                 3 => self
                     .linetypes
                     .iter()
