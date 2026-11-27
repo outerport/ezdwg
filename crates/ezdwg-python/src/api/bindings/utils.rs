@@ -200,7 +200,7 @@ where
             obj.handle.0,
             is_attdef,
         );
-        let read_exact = exact.is_some();
+        let read_exact = exact.is_some() || reads_at_fixed_layout(decoder.version());
         let decoded = match exact {
             Some(entity) => Ok(entity),
             None => decode_fallback(&mut reader, decoder.version(), &header, obj.handle.0),
@@ -293,6 +293,23 @@ where
     Ok(result)
 }
 
+/// Whether an ATTRIB/ATTDEF of a file of `version` is read at its fixed
+/// layout with no candidate search: R13 to R2007 store an entity's strings
+/// inline (R2007 in the string stream it states the end of), so their readers
+/// take each field from where the format puts it. R2010 and later fall back
+/// to guessing where an entity's strings start, and a version the reader
+/// does not know is not trusted either.
+fn reads_at_fixed_layout(version: &version::DwgVersion) -> bool {
+    matches!(
+        version,
+        version::DwgVersion::R13
+            | version::DwgVersion::R14
+            | version::DwgVersion::R2000
+            | version::DwgVersion::R2004
+            | version::DwgVersion::R2007
+    )
+}
+
 fn is_plausible_attrib_entity(entity: &entities::AttribEntity) -> bool {
     crate::entities::attrib::is_plausible_attrib_entity(entity)
 }
@@ -301,7 +318,8 @@ fn is_plausible_attrib_entity(entity: &entities::AttribEntity) -> bool {
 ///
 /// The plausibility check guards the candidate search: a guessed offset can
 /// give a record of noise, and best-effort reading drops it. A record read at
-/// its exact layout (`decode_attrib_exact`) has a tag, a finite position and
+/// its exact layout (`decode_attrib_exact`, or any record of a version read
+/// at its fixed layout, see `reads_at_fixed_layout`) has a tag, a finite position and
 /// a positive height. The data of a single-line record also ends exactly
 /// where its strings begin; a multi-line record (R2018) is not checked that
 /// way, because its embedded MTEXT is not walked.

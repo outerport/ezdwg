@@ -257,3 +257,25 @@ def test_unknown_raw_attribute_is_rejected(tmp_path):
             [],
             entity_attributes={1: {"layer_typo": "x"}},
         )
+
+
+@pytest.mark.parametrize(
+    ("version", "text"),
+    [("AC1015", "°"), ("AC1015", "\\U+2212"), ("AC1015", "+"), ("AC1032", "°"), ("AC1032", "−")],
+)
+def test_an_attribute_of_one_symbol_reads_back(tmp_path, version, text):
+    """An attribute whose whole value is one symbol, written as itself or as an
+    AutoCAD \\U+ escape, is an attribute of the file, not noise to drop."""
+    drawing = ezdwg.new(version)
+    block = drawing.blocks.new("MARK")
+    block.add_entity(
+        "ATTDEF", {"tag": "SIGN", "text": text, "insert": (0, 0, 0), "height": 2.0, "prompt": ""}
+    )
+    insert = drawing.modelspace().add_entity("INSERT", {"name": "MARK", "insert": (5, 5, 0)})
+    drawing.modelspace().add_attrib(insert, "SIGN", text, (5, 5, 0), 2.0)
+    path = tmp_path / "symbol.dwg"
+    drawing.save(str(path))
+
+    expected = text.replace("\\U+2212", "−")
+    assert [row[1:3] for row in ezdwg.raw.decode_attdef_entities(str(path))] == [(expected, "SIGN")]
+    assert [row[1:3] for row in ezdwg.raw.decode_attrib_entities(str(path))] == [(expected, "SIGN")]

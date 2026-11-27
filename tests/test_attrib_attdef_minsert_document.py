@@ -290,23 +290,22 @@ def test_exact_attribute_is_kept_when_its_value_looks_like_noise(
     assert values == {"DEF": (text, height), "TAG": (text, height)}
 
 
-def test_attribute_without_an_exact_layout_still_passes_the_candidate_check(
-    tmp_path,
-) -> None:
-    """R2000 has no exact layout: its reader applies the check as before."""
-    values = _written_attribute_values(tmp_path, "AC1015", "T1", 2.5)
-    assert values == {"DEF": ("T1", 2.5), "TAG": ("T1", 2.5)}
-    # A known limit, not a wanted result: with no exact layout the check
-    # still takes a symbol on its own for noise and drops the record.
-    assert _written_attribute_values(tmp_path, "AC1015", "\u00b0", 2.5) == {}
+@pytest.mark.parametrize("text", ["T1", "\u00b0"])
+def test_r2000_attribute_is_read_at_its_fixed_layout(tmp_path, text) -> None:
+    """R2000 stores an attribute's strings inline and its reader searches for
+    no candidate, so the candidate check does not apply: a symbol on its own
+    is an attribute, not noise."""
+    values = _written_attribute_values(tmp_path, "AC1015", text, 2.5)
+    assert values == {"DEF": (text, 2.5), "TAG": (text, 2.5)}
 
 
 def test_r2018_attribute_that_the_exact_layout_refuses_goes_to_the_fallback(tmp_path) -> None:
     """The exact layout takes no tag with a control character.
 
     The record then goes to the candidate search, which does not find it, and
-    it is not returned. No drawing at hand makes that search return noise for
-    R2010 or later, so the check behind it is tested on R2000 only.
+    it is not returned. No drawing at hand makes that search return noise, so
+    the check behind it is tested on its own, by the unit tests of
+    `keeps_attrib_entity`.
     """
     doc = ezdwg.new("AC1032")
     block = doc.blocks.new("B1")
