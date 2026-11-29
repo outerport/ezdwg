@@ -1451,8 +1451,16 @@ fn matches_type_name(
     }
     dynamic_types
         .get(&type_code)
-        .map(|name| name == builtin_name)
+        .map(|name| name == builtin_name || is_block_reference_subclass(builtin_name, name))
         .unwrap_or(false)
+}
+
+/// Whether the class `name` is a block reference that stores itself as an
+/// INSERT and appends its own fields after the INSERT's: Inventor writes every
+/// drawing view of a DWG as an ACIDBLOCKREFERENCE (AcIdBlockReference, derived
+/// from AcDbBlockReference), placing the view's block as an INSERT places it.
+fn is_block_reference_subclass(builtin_name: &str, name: &str) -> bool {
+    builtin_name == "INSERT" && name == "ACIDBLOCKREFERENCE"
 }
 
 fn matches_type_filter(filter: &HashSet<u16>, type_code: u16, resolved_name: &str) -> bool {

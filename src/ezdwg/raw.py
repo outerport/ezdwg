@@ -98,6 +98,7 @@ from ._core import (
     decode_vertex_pface_face_entities,
     decode_vertex_2d_entities,
     decode_header_variables,
+    decode_header_tilemode,
     detect_version,
     write_ac1015_dwg,
     write_dwg,
@@ -139,6 +140,7 @@ from ._embedded_text import collect_unknown_embedded_text_entities
 __all__ = [
     "clear_decode_cache",
     "decode_header_variables",
+    "decode_header_tilemode",
     "detect_version",
     "list_section_locators",
     "read_section_bytes",

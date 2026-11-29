@@ -342,12 +342,15 @@ class Document:
 
         Keys: ``insunits``, ``lunits``, ``luprec``, ``aunits``, ``auprec``,
         ``ltscale``, ``textsize``, ``extmin``, ``extmax``, ``limmin``,
-        ``limmax``, ``xclipframe``. Values are ``None`` when the variable is
-        absent for the file version (R14 has no ``$INSUNITS``, R2000 no
-        ``$XCLIPFRAME``).
+        ``limmax``, ``xclipframe``, ``tilemode`` (True when the drawing opens
+        on model space, False when on its active paper layout). Values are
+        ``None`` when the variable is absent for the file version (R14 has no
+        ``$INSUNITS``, R2000 no ``$XCLIPFRAME``).
         """
-        row = raw.decode_header_variables(self.decode_path or self.path)
-        return dict(zip(_HEADER_VARIABLE_KEYS, row))
+        path = self.decode_path or self.path
+        variables = dict(zip(_HEADER_VARIABLE_KEYS, raw.decode_header_variables(path)))
+        variables["tilemode"] = raw.decode_header_tilemode(path)
+        return variables
 
     def linetypes(self) -> dict[str, dict[str, Any]]:
         """Linetype table by name.

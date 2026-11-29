@@ -223,6 +223,15 @@ pub fn decode_header_variables(path: &str) -> PyResult<HeaderVariablesRow> {
     ))
 }
 
+/// $TILEMODE: true when the drawing opens on model space, false when on its
+/// active paper layout; None when the header cannot be read that far.
+#[pyfunction]
+pub fn decode_header_tilemode(path: &str) -> PyResult<Option<bool>> {
+    let bytes = file_open::read_file(path).map_err(to_py_err)?;
+    let decoder = build_decoder(&bytes).map_err(to_py_err)?;
+    Ok(decoder.header_variables().map_err(to_py_err)?.tilemode)
+}
+
 #[pyfunction(signature = (path, limit=None))]
 pub fn list_object_map_entries(
     path: &str,

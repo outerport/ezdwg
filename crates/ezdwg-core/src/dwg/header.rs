@@ -64,6 +64,8 @@ pub struct HeaderVariables {
     pub limmax: Option<(f64, f64)>,
     /// $XCLIPFRAME whether xref clip frames show and plot (0 = neither, 1 = both, 2 = shown, not plotted); R2004+.
     pub xclipframe: Option<u8>,
+    /// $TILEMODE whether the drawing opens on model space (true) or on its active paper layout (false).
+    pub tilemode: Option<bool>,
 }
 
 fn rank(version: &DwgVersion) -> Option<u8> {
@@ -276,7 +278,8 @@ fn decode_after_signature(
     }
     cursor.skip_b(4)?; // USRTIMER SKPOLY ANGDIR SPLFRAME
     cursor.skip_b(2)?; // MIRRTEXT WORLDVIEW
-    cursor.skip_b(3)?; // TILEMODE PLIMCHECK VISRETAIN
+    vars.tilemode = Some(cursor.reader.read_b()? != 0);
+    cursor.skip_b(2)?; // PLIMCHECK VISRETAIN
     cursor.skip_b(2)?; // DISPSILH PELLIPSE
     cursor.skip_bs(1)?; // PROXYGRAPHICS
     cursor.skip_bs(1)?; // TREEDEPTH
@@ -472,6 +475,7 @@ mod tests {
         assert_eq!(vars.ltscale, Some(1.0));
         // R2000 stores no XCLIPFRAME.
         assert_eq!(vars.xclipframe, None);
+        assert_eq!(vars.tilemode, Some(true));
     }
 
     #[test]
