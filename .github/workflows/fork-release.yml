@@ -166,8 +166,23 @@ jobs:
           fi
           WHEEL="${wheels[0]}"
           NAME="$(basename "${WHEEL}")"
-          if [[ "${NAME}" != "ezdwg-${VERSION}-cp310-abi3-"*"${PLATFORM_SUFFIX}.whl" ]]; then
+          PREFIX="ezdwg-${VERSION}-cp310-abi3-"
+          if [[ "${NAME}" != "${PREFIX}"*.whl ]]; then
             echo "::error::unexpected wheel name ${NAME}"
+            exit 1
+          fi
+          # The platform part is a dot-separated set of tags in no fixed order;
+          # one of them must end with this leg's platform suffix.
+          PLATFORMS="${NAME#"${PREFIX}"}"
+          IFS=. read -ra TAGS <<< "${PLATFORMS%.whl}"
+          FOUND=""
+          for TAG in "${TAGS[@]}"; do
+            if [[ "${TAG}" == *"${PLATFORM_SUFFIX}" ]]; then
+              FOUND="${TAG}"
+            fi
+          done
+          if [[ -z "${FOUND}" ]]; then
+            echo "::error::wheel ${NAME} has no platform tag ending in ${PLATFORM_SUFFIX}"
             exit 1
           fi
           python -m venv .venv-smoke
