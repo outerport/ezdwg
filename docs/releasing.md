@@ -43,9 +43,29 @@ uv run scripts/bump_version.py --check --tag v0.14.0
 
 Use the matching Cargo version for the tag, including any prerelease suffix.
 Commit the version and release notes, then push the commit and its `v<version>`
-tag to publish through the release workflow. CI checks version consistency;
-the release workflow also rejects tags that disagree with `Cargo.toml` before
-building distributions.
+tag. CI checks version consistency; the release workflow also rejects tags that
+disagree with `Cargo.toml` before building distributions. The release workflow
+verifies and builds only: this repository publishes nothing to PyPI or
+crates.io.
+
+## GitHub Release builds
+
+The `fork-release` workflow builds the wheels and the sdist of one commit and
+attaches them to a GitHub Release of this repository. Run it by hand from the
+Actions tab, or with the GitHub CLI, giving the full 40-character commit SHA:
+
+```bash
+gh workflow run fork-release.yml -f rev=<full commit sha>
+```
+
+The commit does not have to be on `main`. The release tag, and the version every
+wheel and the sdist carry, is the commit's `[workspace.package].version` with a
+local version label, `<version>+outerport.<first 12 characters of the sha>`,
+for example `0.14.0+outerport.0123456789ab`. The workflow builds abi3 (CPython
+3.10 and newer) wheels for manylinux x86_64 and aarch64, macOS universal2, and
+Windows x86_64, and installs and imports each wheel on its own platform before
+the release is created. A run for a commit that already has a release fails;
+it never overwrites an existing release.
 
 ## Rust crate publication
 
@@ -54,18 +74,9 @@ package (`publish = false`) used to build the Python distribution; it keeps
 its local path dependency so wheel and sdist builds do not require an
 already-published core version.
 
-Before the first automated crate release, create a crates.io API token with
-permission to publish `ezdwg-core` and store it as the repository Actions
-secret `CARGO_REGISTRY_TOKEN`. The token must permit creating the crate on
-its first release. See the [Cargo publishing guide](https://doc.rust-lang.org/cargo/reference/publishing.html)
-for account and token setup.
-
 The release workflow tests the Rust crate, runs `cargo publish --dry-run`,
-and tests the README examples from the extracted package. After verification
-and Python distribution builds succeed, a `v<version>` tag publishes
-`ezdwg-core` to crates.io. The crate job also runs when manually dispatching
-the workflow on a matching tag; a branch dispatch does not publish the crate.
-PyPI publication remains a separate job using `PYPI_API_TOKEN`.
+and tests the README examples from the extracted package. No workflow in this
+repository publishes the crate to crates.io or the Python package to PyPI.
 
 To inspect or publish the crate manually from a clean release checkout:
 
@@ -83,6 +94,4 @@ The README is also the crate-level API documentation, so its examples are
 compiled by Rust's documentation tests.
 
 The crate uses the same version as Python; continue using the version helper
-above. crates.io versions cannot be overwritten. If one publication job
-succeeds and another fails, rerun only the failed jobs instead of republishing
-an existing crate version.
+above. crates.io versions cannot be overwritten.

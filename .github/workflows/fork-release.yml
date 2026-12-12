@@ -1,0 +1,269 @@
+name: fork-release
+
+# Builds ezdwg at a chosen commit and attaches its wheels and sdist to a
+# GitHub Release of this repository. Nothing is published to PyPI or crates.io.
+#
+# workflow_dispatch: builds `rev`, any commit in this repository whether or
+# not it is on main, and creates the release
+#   <Cargo workspace version>+outerport.<first 12 hex of rev>
+# at that commit. Each wheel and the sdist is installed and imported before
+# the release is created; the test suites in ci.yml are not run here. The
+# wheels and sdist carry the same string as their version (a PEP 440 local
+# version), so they never claim to be the upstream release of the same
+# number. An existing release of that tag fails the run; it is never
+# overwritten.
+# pull_request: builds and smoke-tests the PR's merge commit, creates no release.
+
+on:
+  workflow_dispatch:
+    inputs:
+      rev:
+        description: Full 40-character commit SHA to build
+        required: true
+        type: string
+  pull_request:
+    paths:
+      - .github/workflows/fork-release.yml
+
+permissions:
+  contents: read
+
+jobs:
+  prepare:
+    name: Resolve version
+    runs-on: ubuntu-latest
+    outputs:
+      rev: ${{ steps.rev.outputs.rev }}
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - name: Check rev
+        id: rev
+        env:
+          EVENT: ${{ github.event_name }}
+          INPUT_REV: ${{ inputs.rev }}
+          SHA: ${{ github.sha }}
+        run: |
+          if [[ "${EVENT}" == "workflow_dispatch" ]]; then
+            REV="${INPUT_REV}"
+          else
+            REV="${SHA}"
+          fi
+          if [[ ! "${REV}" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::rev must be a full 40-character lowercase commit SHA, got '${REV}'"
+            exit 1
+          fi
+          echo "rev=${REV}" >> "${GITHUB_OUTPUT}"
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ steps.rev.outputs.rev }}
+          persist-credentials: false
+      - name: Read version and stamp Cargo.toml
+        id: version
+        env:
+          REV: ${{ steps.rev.outputs.rev }}
+        run: |
+          python3 - <<'EOF2'
+          import os
+          import tomllib
+
+          with open("Cargo.toml", "rb") as f:
+              base = tomllib.load(f)["workspace"]["package"]["version"]
+          if "+" in base:
+              raise SystemExit(f"workspace version {base!r} already has build metadata")
+          rev = os.environ["REV"]
+          version = f"{base}+outerport.{rev[:12]}"
+
+          with open("Cargo.toml", encoding="utf-8") as f:
+              lines = f.read().splitlines(keepends=True)
+          section = None
+          hits = []
+          for i, line in enumerate(lines):
+              if line.startswith("["):
+                  section = line.strip()
+              elif section == "[workspace.package]" and line.strip() == f'version = "{base}"':
+                  hits.append(i)
+          if len(hits) != 1:
+              raise SystemExit(f"expected one version line in [workspace.package], found {len(hits)}")
+          lines[hits[0]] = f'version = "{version}"\n'
+          with open("Cargo.toml", "w", encoding="utf-8") as f:
+              f.write("".join(lines))
+          with open("Cargo.toml", "rb") as f:
+              stamped = tomllib.load(f)["workspace"]["package"]["version"]
+          if stamped != version:
+              raise SystemExit(f"stamped version reads back as {stamped!r}, not {version!r}")
+
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              out.write(f"version={version}\n")
+          EOF2
+      - name: Upload stamped Cargo.toml
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
+        with:
+          name: stamped-cargo-toml
+          path: Cargo.toml
+          if-no-files-found: error
+
+  build-wheels:
+    name: Build wheel (${{ matrix.artifact }})
+    needs: prepare
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            manylinux: 2014
+            artifact: linux-x86_64
+            platform_suffix: manylinux2014_x86_64
+          - os: ubuntu-24.04-arm
+            manylinux: 2014
+            artifact: linux-aarch64
+            platform_suffix: manylinux2014_aarch64
+          - os: windows-latest
+            manylinux: auto
+            artifact: windows-amd64
+            platform_suffix: win_amd64
+          - os: macos-latest
+            manylinux: auto
+            archflags: "-arch x86_64 -arch arm64"
+            artifact: macos-universal2
+            platform_suffix: universal2
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ needs.prepare.outputs.rev }}
+          persist-credentials: false
+      - name: Setup Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.10"
+      - name: Use stamped Cargo.toml
+        uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6
+        with:
+          name: stamped-cargo-toml
+          path: .
+      - name: Install macOS x86_64 target
+        if: runner.os == 'macOS'
+        run: rustup target add x86_64-apple-darwin
+      - name: Build wheel
+        uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1
+        env:
+          ARCHFLAGS: ${{ matrix.archflags }}
+        with:
+          command: build
+          args: --release --out dist --compatibility pypi
+          manylinux: ${{ matrix.manylinux }}
+      - name: Smoke test wheel
+        shell: bash
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          PLATFORM_SUFFIX: ${{ matrix.platform_suffix }}
+        run: |
+          shopt -s nullglob
+          wheels=(dist/*.whl)
+          if [[ ${#wheels[@]} -ne 1 ]]; then
+            echo "::error::expected one wheel in dist/, found ${#wheels[@]}"
+            exit 1
+          fi
+          WHEEL="${wheels[0]}"
+          NAME="$(basename "${WHEEL}")"
+          PREFIX="ezdwg-${VERSION}-cp310-abi3-"
+          if [[ "${NAME}" != "${PREFIX}"*.whl ]]; then
+            echo "::error::unexpected wheel name ${NAME}"
+            exit 1
+          fi
+          # The platform part is a dot-separated set of tags in no fixed order;
+          # one of them must end with this leg's platform suffix.
+          PLATFORMS="${NAME#"${PREFIX}"}"
+          IFS=. read -ra TAGS <<< "${PLATFORMS%.whl}"
+          FOUND=""
+          for TAG in "${TAGS[@]}"; do
+            if [[ "${TAG}" == *"${PLATFORM_SUFFIX}" ]]; then
+              FOUND="${TAG}"
+            fi
+          done
+          if [[ -z "${FOUND}" ]]; then
+            echo "::error::wheel ${NAME} has no platform tag ending in ${PLATFORM_SUFFIX}"
+            exit 1
+          fi
+          python -m venv .venv-smoke
+          if [[ "${RUNNER_OS}" == "Windows" ]]; then
+            PY=.venv-smoke/Scripts/python.exe
+          else
+            PY=.venv-smoke/bin/python
+          fi
+          "${PY}" -m pip install --only-binary=:all: "${WHEEL}"
+          "${PY}" -m ezdwg --version
+          "${PY}" -m ezdwg inspect test_dwg/line_2007.dwg
+          "${PY}" -c "import importlib.metadata, os, ezdwg; v = importlib.metadata.version('ezdwg'); assert v == os.environ['VERSION'], v; doc = ezdwg.read('test_dwg/line_2007.dwg'); assert doc.version == 'AC1021'; assert sum(1 for _ in doc.modelspace().query('LINE')) == 1; print(v)"
+      - name: Upload wheel artifact
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
+        with:
+          name: distributions-${{ matrix.artifact }}
+          path: dist/*.whl
+          if-no-files-found: error
+
+  build-sdist:
+    name: Build source distribution
+    needs: prepare
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ needs.prepare.outputs.rev }}
+          persist-credentials: false
+      - name: Use stamped Cargo.toml
+        uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6
+        with:
+          name: stamped-cargo-toml
+          path: .
+      - name: Build source distribution
+        uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1
+        with:
+          command: sdist
+          args: --out dist
+      - name: Smoke test source distribution
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          SDIST="dist/ezdwg-${VERSION}.tar.gz"
+          if [[ ! -f "${SDIST}" ]]; then
+            echo "::error::expected ${SDIST}, found: $(ls dist)"
+            exit 1
+          fi
+          python3 -m venv .venv-smoke
+          .venv-smoke/bin/python -m pip install --no-binary ezdwg "${SDIST}"
+          .venv-smoke/bin/python -m ezdwg inspect test_dwg/line_2007.dwg
+          .venv-smoke/bin/python -c "import importlib.metadata, os, ezdwg; v = importlib.metadata.version('ezdwg'); assert v == os.environ['VERSION'], v; print(v)"
+      - name: Upload source distribution artifact
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
+        with:
+          name: distributions-sdist
+          path: dist/*.tar.gz
+          if-no-files-found: error
+
+  release:
+    name: Create GitHub Release
+    if: github.event_name == 'workflow_dispatch'
+    needs: [prepare, build-wheels, build-sdist]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download distributions
+        uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6
+        with:
+          pattern: distributions-*
+          path: dist
+          merge-multiple: true
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          REV: ${{ needs.prepare.outputs.rev }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          ls -l dist
+          gh release create "${VERSION}" dist/* \
+            --target "${REV}" \
+            --title "ezdwg ${VERSION}" \
+            --notes "Wheels and sdist of ezdwg built from ${REV}. Not published to PyPI."
